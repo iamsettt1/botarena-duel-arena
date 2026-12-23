@@ -4,7 +4,7 @@ import { runSealedBidDuel } from "./sealed-bid-engine.js";
 
 export function runRoundRobinLeaderboard(bots, baseSeed) {
   const table = new Map(bots.map((b) => [b.id, {
-    bot: b, played: 0, wins: 0, draws: 0, losses: 0, points: 0, totalScore: 0,
+    bot: b, played: 0, wins: 0, draws: 0, losses: 0, points: 0, totalScore: 0, capacitySpent: 0,
   }]));
   const duels = [];
   for (let i = 0; i < bots.length; i++) {
@@ -12,6 +12,9 @@ export function runRoundRobinLeaderboard(bots, baseSeed) {
       for (const [first, second, tag] of [[bots[i], bots[j], "a"], [bots[j], bots[i], "b"]]) {
         const log = runSealedBidDuel(`${baseSeed}-${first.id}-vs-${second.id}-${tag}`, first, second);
         duels.push(log);
+        for (const leg of log.legs) for (const entry of leg.entries) {
+          if (entry.winnerBot) table.get(entry.winnerBot).capacitySpent += entry.size;
+        }
         for (const bot of [first, second]) {
           const row = table.get(bot.id);
           row.played += 1;
@@ -24,7 +27,9 @@ export function runRoundRobinLeaderboard(bots, baseSeed) {
     }
   }
   const rows = [...table.values()]
-    .map((r) => ({ ...r, avgScore: r.played ? r.totalScore / r.played : 0 }))
+    .map((r) => ({ ...r,
+      avgScore: r.played ? r.totalScore / r.played : 0,
+      profitPerCapacity: r.capacitySpent ? r.totalScore / r.capacitySpent : 0 }))
     .sort((a, b) => b.points - a.points || b.avgScore - a.avgScore || a.bot.name.localeCompare(b.bot.name));
   return { rows, duels };
 }

@@ -1,6 +1,8 @@
 // BotArena app shell: Arena, Replay, Leaderboard, Compare, Developer.
 // Every number on screen comes from the real sealed-bid engine.
-import { runSealedBidDuel } from "./sealed-bid-engine.js";
+import { runSealedBidDuel, counterfactualSummary } from "./sealed-bid-engine.js";
+import { buildMomentumChartSvg, buildCapacityChartSvg } from "./momentum-capacity-charts.js";
+import { LIVE_EDITOR_DEFAULTS, runLiveBotEditorDuel } from "./live-bot-editor.js";
 import { REFERENCE_BOTS, VERSION_BOTS, botById } from "./reference-bots.js";
 import { BOT_INTERFACE_EXAMPLE } from "./bot-interface.js";
 import { exportDuelLogJson, importDuelLogJson, downloadDuelLog } from "./duel-log-export-import.js";
@@ -20,6 +22,7 @@ const state = {
   playing: false,
   versionX: "taktik", versionY: "taktik-v2",
   importStatus: "", exportText: "",
+  editor: { ...LIVE_EDITOR_DEFAULTS },
 };
 let timer = null;
 const app = document.getElementById("app");
@@ -79,7 +82,7 @@ function botCard(seat, bot, entry, capacity, totalScore, small = false) {
   if (!entry) { bidHtml = `<div class="bid pass">? ?</div>`; verdict = "sealed bids — press Step"; }
   else if (bid === null) { bidHtml = `<div class="bid pass">PASS</div>`; verdict = "passed this order"; }
   else {
-    bidHtml = `<div class="bid ${valid ? "" : "invalid"}" ${small ? 'style="font-size:64px"' : ""}>${bid}</div>`;
+    bidHtml = `<div class="bid ${valid ? "" : "invalid"}" ${small ? 'style="font-size:58px"' : ""}>${bid}</div>`;
     const tied = entry.validA && entry.validB && entry.bidA === entry.bidB;
     verdict = isWinner ? `★ WINS +${entry.profit} profit${tied ? " (tie → Seat A)" : ""}`
       : tied ? "tie — Seat A priority decides"
@@ -97,7 +100,7 @@ function botCard(seat, bot, entry, capacity, totalScore, small = false) {
   </div>`;
 }
 
-function arenaGrid(log, small = false) {
+function arenaGrid(log, { small = false, showChain = false, showCharts = false } = {}) {
   const view = replayStateAt(log, state.cursor);
   const entry = view.current;
   const seatA = botById(view.seatBotIds.A), seatB = botById(view.seatBotIds.B);
@@ -123,7 +126,9 @@ function arenaGrid(log, small = false) {
         <div class="sub">size <b>${shown.size}</b> capacity<br>
         ceiling <b>${shown.ceiling}</b> · cost <b>${shown.cost}</b><br>
         valid: ${shown.cost} &lt; bid ≤ ${shown.ceiling}</div>
-        <div class="why">${entry ? esc(entry.why) : "Both bots see size, ceiling and their own capacity, then bid blind. Lowest valid bid wins; winner earns bid − cost."}</div>
+        <div class="why">${entry ? esc(entry.why) : "Both bots see size, ceiling and their own capacity, then bid blind. Lowest valid bid wins; winner earns bid − cost."}
+        ${entry ? `<div class="counterfactual">${esc(counterfactualSummary(entry, seatA.name, seatB.name))}</div>` : ""}
+</div>
       </div>
       ${botCard("B", seatB, entry, view.capacity.B, totals[seatB.id], small)}
     </div>
@@ -133,12 +138,19 @@ function arenaGrid(log, small = false) {
       <span>step ${state.cursor} / 60 order-playings</span>
       <span class="t" style="color:${botById(log.bots[1]).color}">${botById(log.bots[1]).name} <b>${totals[log.bots[1]]}</b></span>
       <span class="seedhash"><small>SEED</small> ${esc(log.seed)} <small>HASH</small> ${log.hash.slice(0, 10)}</span>
-    </div>`;
+    </div>
+    ${entry && showChain ? `<div class="chainline">HASH CHAIN step ${state.cursor}/60 · this order <b>${entry.chainHash.slice(0, 12)}…</b> ← prev ${entry.prevChainHash.slice(0, 12)}… · tamper-evident, verified on import</div>` : ""}
+    ${showCharts ? `<div class="charts">
+      <div class="chartcard"><div class="charttitle">SCORE MOMENTUM <span>cumulative profit, both legs</span></div>
+        ${buildMomentumChartSvg(log, state.cursor, botById(log.bots[0]), botById(log.bots[1]))}</div>
+      <div class="chartcard"><div class="charttitle">CAPACITY LEFT <span>24 each leg, spent by winning</span></div>
+        ${buildCapacityChartSvg(log, state.cursor, seatA, seatB)}</div>
+    </div>` : ""}`;
 }
 
 function renderArena() {
   const log = duel();
-  app.innerHTML = duelControls() + arenaGrid(log);
+  app.innerHTML = duelControls() + arenaGrid(log, { showCharts: true });
   bindDuelControls(log);
 }
 
@@ -146,7 +158,7 @@ function renderReplay() {
   const log = duel();
   app.innerHTML = `<div class="huge-seed"><small>REPLAY FROM SEED — SAME SEED + BOTS = IDENTICAL LOG</small>
       seed ${esc(log.seed)} · hash ${log.hash}</div>
-    <div style="height:10px"></div>` + duelControls() + arenaGrid(log, true);
+    <div style="height:7px"></div>` + duelControls() + arenaGrid(log, { small: true, showChain: true });
   bindDuelControls(log);
 }
 
@@ -155,11 +167,12 @@ function renderLeaderboard() {
   const body = rows.map((r, i) => `<tr class="${i === 0 ? "first" : ""}">
     <td>${i + 1}</td><td class="name" style="color:${r.bot.color}">${r.bot.name}</td>
     <td>${r.played}</td><td>${r.wins}</td><td>${r.draws}</td><td>${r.losses}</td>
-    <td style="color:#c8ff2e">${r.points}</td><td>${r.avgScore.toFixed(1)}</td></tr>`).join("");
+    <td style="color:#c8ff2e">${r.points}</td><td>${r.avgScore.toFixed(1)}</td>
+    <td style="color:#38e1ff">${r.profitPerCapacity.toFixed(2)}</td></tr>`).join("");
   app.innerHTML = `<div class="controls"><h2>Round-robin leaderboard</h2>
       <label>League seed <input type="text" id="seed" value="${esc(state.seed)}"></label>
       <span class="seedhash"><small>${duels.length} DUELS · ${duels.length * 60} ORDER-PLAYINGS</small></span></div>
-    <table><tr><th>#</th><th>BOT</th><th>PLAYED</th><th>W</th><th>D</th><th>L</th><th>PTS 3/1</th><th>AVG SCORE</th></tr>${body}</table>
+    <table><tr><th>#</th><th>BOT</th><th>PLAYED</th><th>W</th><th>D</th><th>L</th><th>PTS 3/1</th><th>AVG SCORE</th><th>PROFIT / CAP</th></tr>${body}</table>
     <div class="grid2" style="margin-top:12px">
       <div class="card"><b style="font-size:20px">How the league works</b>
         <div class="note" style="color:#f4f7ff;font-size:18px">Every pair duels <b>twice</b> — once with each bot starting in Seat A.
@@ -195,16 +208,40 @@ function renderCompare() {
         <div class="changed" style="text-align:left;margin-top:8px"><b>${cmp.changedOrders.length} orders changed outcome</b>${changed || "<div>none</div>"}</div>
       </div>
       <div><table><tr><th>OPPONENT</th><th>${esc(cmp.versionX.name)}</th><th>${esc(cmp.versionY.name)}</th><th>Δ</th></tr>${rows}</table>
-        <div class="devstrip" style="grid-template-columns:1fr">
-          <div class="card"><b style="font-size:19px">Developer: add a bot in ~10 lines</b>
-          <pre>${esc(BOT_INTERFACE_EXAMPLE.split("\n").slice(0, 9).join("\n"))}</pre>
-          <div class="note">Full duel log exports/imports as JSON on the Developer tab — hash-verified.</div></div>
+        <div class="card editor">
+          <b style="font-size:21px;color:#c8ff2e">LIVE BOT EDITOR — edit params, run instantly</b>
+          <div class="fields">
+            <span><label>Margin +</label><input type="number" id="ed-margin" min="1" max="12" step="1" value="${state.editor.margin}"></span>
+            <span><label>Min ceiling / cost</label><input type="number" id="ed-ratio" min="1" max="2.5" step="0.1" value="${state.editor.minCeilingRatio}"></span>
+            <span><label>Endgame aggression</label><input type="number" id="ed-aggro" min="0" max="10" step="1" value="${state.editor.endgameAggression}"></span>
+            <span><label>Opponent</label><select id="ed-opp">${botOptions(state.editor.opponentId)}</select></span>
+            <button class="btn runbtn" id="ed-run">▶ RUN DUEL</button>
+          </div>
+          <div class="editorresult" id="ed-result"></div>
+          <div class="note">Safe parameter editor (no user code): YourBot is built via defineBot and duels on seed ${esc(state.seed)} through the same engine. Full code interface on the Developer tab.</div>
         </div>
       </div>
     </div>`;
   document.getElementById("vx").addEventListener("change", (e) => { state.versionX = e.target.value; render(); });
   document.getElementById("vy").addEventListener("change", (e) => { state.versionY = e.target.value; render(); });
   document.getElementById("seed").addEventListener("change", (e) => { state.seed = e.target.value || "7"; render(); });
+  const showEditorResult = () => {
+    const r = runLiveBotEditorDuel(state.editor, botById(state.editor.opponentId), state.seed);
+    document.getElementById("ed-result").innerHTML =
+      `YourBot <b>${r.customScore}</b> — <b>${r.opponentScore}</b> ${esc(r.opponentBot.name)} · ` +
+      `<span style="color:${r.customScore >= r.opponentScore ? "#c8ff2e" : "#ff5470"}">${esc(r.verdict)}</span>` +
+      ` <span style="font-size:16px;color:#b9c6e8">seed ${esc(state.seed)} · hash ${r.log.hash.slice(0, 10)}</span>`;
+  };
+  document.getElementById("ed-run").addEventListener("click", () => {
+    state.editor = {
+      margin: document.getElementById("ed-margin").value,
+      minCeilingRatio: document.getElementById("ed-ratio").value,
+      endgameAggression: document.getElementById("ed-aggro").value,
+      opponentId: document.getElementById("ed-opp").value,
+    };
+    showEditorResult();
+  });
+  showEditorResult(); // shot state shows a real run result, not an empty editor
 }
 
 function renderDeveloper() {
@@ -227,8 +264,9 @@ function renderDeveloper() {
         <button class="btn" id="import">Import &amp; verify</button>
       </div>
       <div class="verdict" id="import-status">${esc(state.importStatus)}</div>
-      <div class="note">Import recomputes the hash and replays the duel from seed + bot ids;
-      both must match before the log is loaded into Replay.</div></div>
+      <div class="note">Import recomputes the hash, verifies every per-order hash-chain link
+      (chainHashForOrder / verifyHashChain) and replays the duel from seed + bot ids;
+      all must match before the log is loaded into Replay. Edit one bid and the chain breaks at that order.</div></div>
   </div>`;
   document.getElementById("export").addEventListener("click", () => {
     state.exportText = exportDuelLogJson(log); render();
@@ -237,12 +275,14 @@ function renderDeveloper() {
   document.getElementById("import").addEventListener("click", () => {
     try {
       const result = importDuelLogJson(document.getElementById("logbox").value);
-      if (!result.hashMatches || !result.replayMatches) {
+      if (!result.chainOk) {
+        state.importStatus = `✗ hash-chain mismatch: ${result.chainReason} — log not trusted.`;
+      } else if (!result.hashMatches || !result.replayMatches) {
         state.importStatus = `✗ hash mismatch (replayed ${result.replayedHash}) — log not trusted.`;
       } else {
         state.botA = result.log.bots[0]; state.botB = result.log.bots[1];
         state.seed = result.log.seed; state.cursor = 60; state.screen = "replay";
-        state.importStatus = "✓ verified";
+        state.importStatus = `✓ verified — hash + ${result.chainChecked} chain links + replay all match`;
         document.querySelectorAll("[data-screen]").forEach((b) =>
           b.classList.toggle("on", b.dataset.screen === "replay"));
       }

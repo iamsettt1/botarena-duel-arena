@@ -1,4 +1,4 @@
-// BotArena entrypoint (Node 22, standard library only).
+// BotArena v1.1.0 entrypoint (Node 22, standard library only).
 // The app itself is the static game/ folder: index.html plus ES modules implementing a
 // replayable sealed-bid duel arena (30 orders, 24 capacity, cost 3/unit, lowest valid
 // bid wins, tie to Seat A, sequence played twice with seats swapped). It runs offline

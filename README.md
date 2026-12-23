@@ -1,10 +1,10 @@
 # BotArena — a replayable duel arena for autonomous bots
 
 ![repo](https://img.shields.io/badge/iamsettt1-botarena--duel--arena-blue)
-![version](https://img.shields.io/badge/botarena--duel--arena-v1.0.0-green)
+![version](https://img.shields.io/badge/botarena--duel--arena-v1.1.0-green)
 ![license](https://img.shields.io/badge/botarena--duel--arena-MIT-orange)
 
-Repository: https://github.com/iamsettt1/botarena-duel-arena · Version: v1.0.0
+Repository: https://github.com/iamsettt1/botarena-duel-arena · Version: v1.1.0
 
 Two autonomous bots duel over 30 sealed-bid orders. Every match is fully
 deterministic: the same seed and the same two bots always produce the identical
@@ -31,13 +31,33 @@ browser, or serve it locally:
 node serve.ts        # then open http://localhost:8080
 ```
 
-Screens: **Arena** (live duel, play/pause/step forward/back), **Replay** (step a
-match from its seed, with a why-won/lost explanation per order and the seed + log
-hash in large type), **Leaderboard** (round-robin: every pair duels twice, once
-with each bot starting in Seat A; W/D/L, 3/1 league points, average score),
-**Compare** (version X vs version Y against the same 3 opponents on the same
-seeds, with score diff and the orders whose outcome changed), and **Developer**
-(bot interface plus JSON duel-log export/import).
+Screens: **Arena** (live duel, play/pause/step forward/back, plus labelled
+score-momentum and capacity-left curves), **Replay** (step a match from its
+seed, with a why-won/lost explanation per order, the counterfactual winning
+bid — which bid would have won, or why none could — the per-order hash-chain
+link, and the seed + log hash in large type), **Leaderboard** (round-robin:
+every pair duels twice, once with each bot starting in Seat A; W/D/L, 3/1
+league points, average score, profit per capacity spent), **Compare** (version
+X vs version Y against the same 3 opponents on the same seeds, with score diff,
+the orders whose outcome changed, and a live bot editor: edit margin / minimum
+ceiling ratio / endgame aggression and run your bot instantly, no eval), and
+**Developer** (bot interface plus JSON duel-log export/import).
+
+## What's new in v1.1.0
+
+- **Momentum + capacity curves** on the Arena screen: cumulative score of both
+  bots across all 60 order-playings (with the seats-swap split marked) and
+  capacity left per seat across the current leg, as labelled inline SVG.
+- **Counterfactual winning bid** in the Arena/Replay why-box: for the losing
+  seat, the cheapest and most profitable bids that would have won the order
+  (tie = Seat A, validity and capacity respected), or why no valid bid could.
+- **Per-order hash chain**: every log entry carries
+  `chainHash = H(prevChainHash + entry)` (`chainHashForOrder`), chained across
+  both legs from a seed-bound genesis. Import runs `verifyHashChain`, so
+  editing a single bid breaks the chain at exactly that order.
+- **Live bot editor** on Compare: safe numeric parameters build a bot via
+  `defineBot` and duel it against a chosen opponent on the current seed.
+- **Profit / capacity** column on the Leaderboard.
 
 Screenshot states: `?shot=arena|replay|leaderboard|compare&seed=7`.
 
@@ -80,15 +100,19 @@ Built-in bots: **Sprint** (low bids, high volume), **Marge** (margin hunter),
 ## Duel-log export / import
 
 On the Developer screen, Export produces the full duel log as JSON
-(`botarena-duel-log/1`: seed, bot ids, orders, both legs with every bid, totals,
-hash). Import recomputes the hash and replays the duel from seed + bot ids;
-both must match before the log is loaded into Replay.
+(`botarena-duel-log/2`: seed, bot ids, orders, both legs with every bid,
+capacity before/after, the per-order hash chain, totals, hash). Import
+recomputes the hash, verifies every chain link and replays the duel from
+seed + bot ids; all must match before the log is loaded into Replay.
 
 ## Layout
 
 - `game/index.html` + `game/src/*.js` — the app (ES modules, browser stdlib only)
   - `bot-interface.js` — `defineBot`, bid validation
-  - `sealed-bid-engine.js` — seeded PRNG, order generation, duel runner, log hash
+  - `sealed-bid-engine.js` — seeded PRNG, order generation, duel runner, log hash,
+    per-order hash chain, counterfactual winning-bid analysis
+  - `momentum-capacity-charts.js` — labelled inline-SVG score/capacity curves
+  - `live-bot-editor.js` — safe parameter editor that builds a bot via `defineBot`
   - `reference-bots.js` — the six built-in bots (+ Taktik v2)
   - `duel-log-export-import.js` — JSON export/import with hash verification
   - `leaderboard-round-robin.js`, `version-comparison.js`, `replay.js`, `app.js`
